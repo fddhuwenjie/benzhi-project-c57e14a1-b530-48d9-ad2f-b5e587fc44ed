@@ -167,9 +167,7 @@ func (s *Service) ReviewIssuanceRemediation(id, code string, meta Meta, in Issua
 	})
 }
 func (s *Service) Archive(id string, meta Meta) (CaseView, error) {
-	var packageData []byte
-	var packageDigest string
-	view, err := s.mutate(id, "case_archived", meta, struct{}{}, func(c *domain.ReleaseCase) error {
+	return s.mutate(id, "case_archived", meta, struct{}{}, func(c *domain.ReleaseCase) error {
 		data, digest, err := evidence.BuildPackage(c, time.Unix(0, 0).UTC())
 		if err != nil {
 			return err
@@ -177,16 +175,9 @@ func (s *Service) Archive(id string, meta Meta) (CaseView, error) {
 		if err = evidence.VerifyPackage(data, digest); err != nil {
 			return err
 		}
-		packageData, packageDigest = data, digest
+		if err = s.repo.SavePackage(id, data, digest); err != nil {
+			return err
+		}
 		return c.Archive(digest)
 	})
-	if err != nil {
-		return CaseView{}, err
-	}
-	if len(packageData) > 0 {
-		if err := s.repo.SavePackage(id, packageData, packageDigest); err != nil {
-			return CaseView{}, err
-		}
-	}
-	return view, nil
 }
