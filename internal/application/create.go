@@ -35,6 +35,15 @@ func (s *Service) createNow(meta Meta, in CreateCase) (CaseView, error) {
 		}
 		var v CaseView
 		if json.Unmarshal(old.Response, &v) == nil {
+			// 幂等命中后，不直接信任缓存响应：以真实个案状态为锚点交叉校验。
+			// 若缓存响应与真实个案不一致（例如持久化结果被篡改为 archived/999），
+			// 不重放伪造视图，也不追加事件，而是基于真实状态返回稳定的 case_exists。
+			if real, gerr := s.repo.Get(in.CaseID); gerr == nil {
+				if v.CaseID == real.CaseID && v.State == real.State && v.CaseVersion == real.CaseVersion {
+					return v, nil
+				}
+				return CaseView{}, domain.Fail("case_exists", "发布个案标识已存在")
+			}
 			return v, nil
 		}
 	}

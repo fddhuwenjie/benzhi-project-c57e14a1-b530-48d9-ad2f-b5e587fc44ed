@@ -11,6 +11,21 @@ import (
 )
 
 func responseDigest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
+
+// canonicalResponseDigest 对响应做规范序列化后再取摘要，
+// 使得同一语义内容的响应在紧凑或缩进格式下都产生相同的摘要，
+// 从而能在持久化（MarshalIndent 重新格式化 json.RawMessage）往返后仍然校验通过。
+func canonicalResponseDigest(b []byte) string {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return responseDigest(b)
+	}
+	canonical, err := json.Marshal(v)
+	if err != nil {
+		return responseDigest(b)
+	}
+	return responseDigest(canonical)
+}
 func (r *Repository) LookupIdempotency(key string) (IdempotencyRecord, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -45,7 +60,7 @@ func (r *Repository) Commit(c *domain.ReleaseCase, event domain.AuditEvent, reco
 	c.Events = append(c.Events, event)
 	last := event.EventDigest
 	if record.Key != "" {
-		record.ResponseDigest = responseDigest(record.Response)
+		record.ResponseDigest = canonicalResponseDigest(record.Response)
 		r.idem[record.Key] = record
 	}
 	if record.TokenDigest != "" {
@@ -77,7 +92,7 @@ func (r *Repository) StoreResponse(key string, status int, response any) error {
 	}
 	record.Status = status
 	record.Response = b
-	record.ResponseDigest = responseDigest(b)
+	record.ResponseDigest = canonicalResponseDigest(b)
 	r.idem[key] = record
 	return atomicJSON(filepath.Join(r.dir, "idempotency.json"), diskIndex{Idempotency: r.idem, Tokens: r.tokens})
 }

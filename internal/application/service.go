@@ -97,6 +97,14 @@ func (s *Service) mutateNow(caseID, operation string, meta Meta, input any, fn f
 		}
 		var cached CaseView
 		if len(old.Response) > 0 && json.Unmarshal(old.Response, &cached) == nil {
+			// 不直接信任缓存响应：以真实个案状态交叉校验，若不一致则回退到真实视图，
+			// 避免重放被篡改的缓存响应。此分支不追加事件。
+			if real, gerr := s.repo.Get(caseID); gerr == nil {
+				if cached.CaseID == real.CaseID && cached.State == real.State && cached.CaseVersion == real.CaseVersion {
+					return cached, nil
+				}
+				return s.Get(caseID)
+			}
 			return cached, nil
 		}
 		return s.Get(caseID)

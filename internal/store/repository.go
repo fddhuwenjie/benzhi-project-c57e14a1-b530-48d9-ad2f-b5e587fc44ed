@@ -98,8 +98,13 @@ func (r *Repository) loadIndex() error {
 			if len(record.Response) == 0 {
 				continue
 			}
-			record.ResponseDigest = responseDigest(record.Response)
-			r.idem[key] = record
+			// 以持久化的 response_digest 为封条，按规范序列化校验 response 是否被篡改。
+			// 使用规范摘要以容忍 MarshalIndent 的重新格式化；不一致则丢弃缓存响应，
+			// 使其不会被重放，调用方将回退到基于真实状态的结果。
+			if record.ResponseDigest != "" && record.ResponseDigest != canonicalResponseDigest(record.Response) {
+				record.Response = nil
+				r.idem[key] = record
+			}
 		}
 	}
 	if d.Tokens != nil {
