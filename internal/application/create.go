@@ -3,6 +3,8 @@ package application
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"shengqiku/internal/domain"
 	"shengqiku/internal/store"
@@ -10,7 +12,13 @@ import (
 
 func (s *Service) Create(meta Meta, in CreateCase) (out CaseView, err error) {
 	if in.CaseID == "" {
-		in.CaseID = fmt.Sprintf("case-%d", s.ids.Add(1))
+		// Auto-assign under a shared coordinator key so concurrent auto
+		// allocations cannot race on the same candidate identifier.
+		s.coord.do(autoIDKey, func() {
+			in.CaseID = s.nextAutoID(meta.IdempotencyKey)
+			out, err = s.createNow(meta, in)
+		})
+		return
 	}
 	s.coord.do(in.CaseID, func() { out, err = s.createNow(meta, in) })
 	return
@@ -64,3 +72,53 @@ func (s *Service) createNow(meta Meta, in CreateCase) (CaseView, error) {
 	}
 	return view, nil
 }
+
+// nextAutoID returns the next free auto-generated case identifier.
+// It advances past existing explicit/auto identifiers so allocations
+// never collide with already-committed cases. When an Idempotency-Key
+// maps to a previously completed auto-assigned create, the original
+// identifier is reused so the replayed request stays idempotent.
+func (s *Service) nextAutoID(idempotencyKey string) string {
+	if idempotencyKey != "" {
+		if old, ok := s.repo.LookupIdempotency(idempotencyKey); ok {
+			return old.CaseID
+		}
+	}
+	for {
+		n := s.ids.Add(1)
+		candidate := fmt.Sprintf("case-%d", n)
+		if _, err := s.repo.Get(candidate); err != nil {
+			return candidate
+		}
+	}
+}
+
+// seedAutoID derives the next auto counter from existing case IDs so a
+// restart does not reset it to zero and collide with committed cases.
+func seedAutoID(ids []string) uint64 {
+	var max uint64
+	for _, id := range ids {
+		n, ok := parseAutoCaseNum(id)
+		if !ok {
+			continue
+		}
+		if n > max {
+			max = n
+		}
+	}
+	return max
+}
+
+func parseAutoCaseNum(id string) (uint64, bool) {
+	const prefix = "case-"
+	if !strings.HasPrefix(id, prefix) {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(id, prefix), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+const autoIDKey = "\x00auto-case-id"

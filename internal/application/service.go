@@ -20,7 +20,9 @@ type Service struct {
 }
 
 func New(repo *store.Repository) *Service {
-	return &Service{repo: repo, coord: newCoordinator(), clock: time.Now}
+	s := &Service{repo: repo, coord: newCoordinator(), clock: time.Now}
+	s.ids.Store(seedAutoID(repo.AllIDs()))
+	return s
 }
 func (s *Service) Close() { s.coord.close() }
 func (s *Service) Get(id string) (CaseView, error) {
